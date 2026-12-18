@@ -4,11 +4,22 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# ./install.sh chat.example.ru   — домен, HTTPS через свой Caddy
+# ./install.sh --ip 1.2.3.4       — без домена, по http://IP:3210, порты 80/443 не трогаются
+MODE=domain
+if [ "${1:-}" = "--ip" ]; then MODE=ip; shift; fi
 DOMAIN="${1:-}"
 if [ -z "$DOMAIN" ]; then
   read -rp "Домен сайта (например chat.example.ru): " DOMAIN
 fi
 DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN#http://}"; DOMAIN="${DOMAIN%/}"
+if [ "$MODE" = ip ]; then
+  PUBLIC_APP_URL="http://${DOMAIN}:3210"; PUBLIC_S3_URL="http://${DOMAIN}:9000"; PUBLIC_GATEWAY_URL="http://${DOMAIN}:8787"
+  COMPOSE_LINE="COMPOSE_FILE=docker-compose.yml:docker-compose.ip.yml"
+else
+  PUBLIC_APP_URL="https://${DOMAIN}"; PUBLIC_S3_URL="https://s3.${DOMAIN}"; PUBLIC_GATEWAY_URL="https://gw.${DOMAIN}"
+  COMPOSE_LINE="# COMPOSE_FILE="
+fi
 
 if [ -f .env ]; then
   echo ".env уже существует. Удалите его, если хотите создать заново (секреты сменятся, старая база перестанет открываться)."
@@ -32,6 +43,10 @@ umask 077
 cat > .env <<ENV
 # ===== Основное =====
 DOMAIN=${DOMAIN}
+PUBLIC_APP_URL=${PUBLIC_APP_URL}
+PUBLIC_S3_URL=${PUBLIC_S3_URL}
+PUBLIC_GATEWAY_URL=${PUBLIC_GATEWAY_URL}
+${COMPOSE_LINE}
 # Образ приложения. По умолчанию — собранный из вашего форка GitHub Actions.
 LOBE_IMAGE=ghcr.io/solovian/lobehub:latest
 
@@ -63,6 +78,8 @@ RUSTFS_LOBE_BUCKET=lobe
 ENV
 
 echo
-echo "Готово: создан selfhost/.env для https://${DOMAIN}"
-echo "Проверьте DNS: ${DOMAIN}, s3.${DOMAIN}, gw.${DOMAIN} -> IP этого сервера."
-echo "Запуск:  cd selfhost && docker compose up -d"
+echo "Готово: создан selfhost/.env для ${PUBLIC_APP_URL}"
+if [ "$MODE" = domain ]; then
+  echo "Проверьте DNS: ${DOMAIN}, s3.${DOMAIN}, gw.${DOMAIN} -> IP этого сервера."
+fi
+echo "Запуск:  docker compose up -d"

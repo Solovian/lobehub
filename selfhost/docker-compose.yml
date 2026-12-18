@@ -41,12 +41,12 @@ services:
       rustfs-init:
         condition: service_completed_successfully
     environment:
-      - 'APP_URL=https://${DOMAIN}'
+      - 'APP_URL=${PUBLIC_APP_URL}'
       - 'INTERNAL_APP_URL=http://localhost:3210'
       - 'KEY_VAULTS_SECRET=${KEY_VAULTS_SECRET}'
       - 'AUTH_SECRET=${AUTH_SECRET}'
       - 'DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD}@postgresql:5432/${LOBE_DB_NAME}'
-      - 'S3_ENDPOINT=https://s3.${DOMAIN}'
+      - 'S3_ENDPOINT=${PUBLIC_S3_URL}'
       - 'S3_INTERNAL_ENDPOINT=http://rustfs:9000'
       - 'S3_BUCKET=${RUSTFS_LOBE_BUCKET}'
       - 'S3_ENABLE_PATH_STYLE=1'
@@ -60,13 +60,14 @@ services:
       - 'REDIS_PREFIX=lobechat'
       - 'REDIS_TLS=0'
       - 'ENABLE_AGENT_GATEWAY=1'
-      - 'AGENT_GATEWAY_URL=https://gw.${DOMAIN}'
+      - 'AGENT_GATEWAY_URL=${PUBLIC_GATEWAY_URL}'
       - 'AGENT_GATEWAY_INTERNAL_URL=http://gateway:8787'
       - 'AGENT_GATEWAY_SERVICE_TOKEN=${GATEWAY_SERVICE_TOKEN}'
       - 'DEVICE_GATEWAY_URL=http://gateway:8788'
       - 'DEVICE_GATEWAY_SERVICE_TOKEN=${GATEWAY_SERVICE_TOKEN}'
     env_file:
       - .env
+    mem_limit: 1200m
     restart: always
     networks:
       - lobe-network
@@ -78,6 +79,7 @@ services:
       - 'SERVICE_TOKEN=${GATEWAY_SERVICE_TOKEN}'
       - 'JWKS_PUBLIC_KEY=${JWKS_PUBLIC_KEY}'
       - 'LOBE_API_BASE_URL=http://lobe:3210'
+    mem_limit: 128m
     restart: always
     networks:
       - lobe-network
@@ -102,6 +104,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 60s
+    mem_limit: 512m
     restart: always
     networks:
       - lobe-network
@@ -117,6 +120,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    mem_limit: 128m
     restart: always
     networks:
       - lobe-network
@@ -136,6 +140,7 @@ services:
       retries: 30
     command:
       ['--access-key', '${RUSTFS_ACCESS_KEY}', '--secret-key', '${RUSTFS_SECRET_KEY}', '/data']
+    mem_limit: 256m
     restart: always
     networks:
       - lobe-network
@@ -150,7 +155,7 @@ services:
       - ./bucket.config.json:/bucket.config.json:ro
     entrypoint: /bin/sh
     # Браузер загружает файлы по presigned URL на s3.DOMAIN, поэтому бакету нужен CORS
-    command: -c ' set -eu; rc alias set rustfs "http://rustfs:9000" "${RUSTFS_ACCESS_KEY}" "${RUSTFS_SECRET_KEY}"; rc mb "rustfs/lobe" --ignore-existing; rc anonymous set-json "/bucket.config.json" "rustfs/lobe"; printf "%s" "<CORSConfiguration><CORSRule><AllowedOrigin>https://${DOMAIN}</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>" | rc bucket cors set "rustfs/lobe" -; '
+    command: -c ' set -eu; rc alias set rustfs "http://rustfs:9000" "${RUSTFS_ACCESS_KEY}" "${RUSTFS_SECRET_KEY}"; rc mb "rustfs/lobe" --ignore-existing; rc anonymous set-json "/bucket.config.json" "rustfs/lobe"; printf "%s" "<CORSConfiguration><CORSRule><AllowedOrigin>${PUBLIC_APP_URL}</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>" | rc bucket cors set "rustfs/lobe" -; '
     restart: 'no'
     networks:
       - lobe-network
@@ -162,6 +167,7 @@ services:
       - './searxng-settings.yml:/etc/searxng/settings.yml'
     environment:
       - 'SEARXNG_SETTINGS_FILE=/etc/searxng/settings.yml'
+    mem_limit: 200m
     restart: always
     networks:
       - lobe-network

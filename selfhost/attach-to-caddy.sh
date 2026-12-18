@@ -27,7 +27,7 @@ fi
 echo "Caddy: $CADDY | сеть: $NET | Caddyfile: $CADDYFILE"
 
 # 1. Переключаем LobeHub в режим общего Caddy
-sed -i '/^COMPOSE_FILE=/d;/^PROXY_NETWORK=/d' .env
+sed -i '/^#* *COMPOSE_FILE=/d;/^PROXY_NETWORK=/d' .env
 printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.shared-proxy.yml\nPROXY_NETWORK=%s\n' "$NET" >> .env
 
 # 2. Дописываем сайты LobeHub в Caddyfile (если их там ещё нет)
