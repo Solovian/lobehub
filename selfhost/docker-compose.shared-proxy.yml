@@ -1,0 +1,17 @@
+# Режим «общий Caddy»: на сервере уже есть другой проект со своим Caddy на 80/443.
+# Свой Caddy не запускается, а приложение, файловое хранилище и gateway
+# подключаются к сети того Caddy. Включается скриптом attach-to-caddy.sh.
+services:
+  caddy:
+    profiles: [disabled]
+  lobe:
+    networks: [lobe-network, shared-proxy]
+  gateway:
+    networks: [lobe-network, shared-proxy]
+  rustfs:
+    networks: [lobe-network, shared-proxy]
+
+networks:
+  shared-proxy:
+    external: true
+    name: '${PROXY_NETWORK}'
