@@ -1,0 +1,17 @@
+# Caddy сам получает и продлевает HTTPS-сертификаты Let's Encrypt.
+# Нужны три DNS-записи типа A на IP сервера: DOMAIN, s3.DOMAIN и gw.DOMAIN.
+
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy lobe:3210
+}
+
+# Файловое хранилище (S3): браузер загружает и открывает файлы по этому адресу
+s3.{$DOMAIN} {
+	reverse_proxy rustfs:9000
+}
+
+# Agent Gateway: стрим ответов агента в браузер по WebSocket
+gw.{$DOMAIN} {
+	reverse_proxy gateway:8787
+}
