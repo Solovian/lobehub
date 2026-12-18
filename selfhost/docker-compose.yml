@@ -1,0 +1,183 @@
+# Развёртывание форка LobeHub на своём домене.
+# Наружу открыт только Caddy (80/443), остальные сервисы доступны лишь внутри сети Docker.
+# Образ приложения собирается из этого репозитория (GitHub Actions -> ghcr.io),
+# либо локально командой `docker compose build lobe`.
+name: lobehub
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: lobe-caddy
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      - 'DOMAIN=${DOMAIN}'
+    volumes:
+      - './Caddyfile:/etc/caddy/Caddyfile:ro'
+      - 'caddy_data:/data'
+      - 'caddy_config:/config'
+    depends_on:
+      - lobe
+      - gateway
+      - rustfs
+    restart: always
+    networks:
+      - lobe-network
+
+  lobe:
+    image: '${LOBE_IMAGE:-ghcr.io/solovian/lobehub:latest}'
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: lobehub
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+      rustfs-init:
+        condition: service_completed_successfully
+    environment:
+      - 'APP_URL=${PUBLIC_APP_URL}'
+      - 'INTERNAL_APP_URL=http://localhost:3210'
+      - 'KEY_VAULTS_SECRET=${KEY_VAULTS_SECRET}'
+      - 'AUTH_SECRET=${AUTH_SECRET}'
+      - 'DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD}@postgresql:5432/${LOBE_DB_NAME}'
+      - 'S3_ENDPOINT=${PUBLIC_S3_URL}'
+      - 'S3_INTERNAL_ENDPOINT=http://rustfs:9000'
+      - 'S3_BUCKET=${RUSTFS_LOBE_BUCKET}'
+      - 'S3_ENABLE_PATH_STYLE=1'
+      - 'S3_ACCESS_KEY=${RUSTFS_ACCESS_KEY}'
+      - 'S3_ACCESS_KEY_ID=${RUSTFS_ACCESS_KEY}'
+      - 'S3_SECRET_ACCESS_KEY=${RUSTFS_SECRET_KEY}'
+      - 'S3_SET_ACL=0'
+      - 'LLM_VISION_IMAGE_USE_BASE64=1'
+      - 'SEARXNG_URL=http://searxng:8080'
+      - 'REDIS_URL=redis://redis:6379'
+      - 'REDIS_PREFIX=lobechat'
+      - 'REDIS_TLS=0'
+      - 'ENABLE_AGENT_GATEWAY=1'
+      - 'AGENT_GATEWAY_URL=${PUBLIC_GATEWAY_URL}'
+      - 'AGENT_GATEWAY_INTERNAL_URL=http://gateway:8787'
+      - 'AGENT_GATEWAY_SERVICE_TOKEN=${GATEWAY_SERVICE_TOKEN}'
+      - 'DEVICE_GATEWAY_URL=http://gateway:8788'
+      - 'DEVICE_GATEWAY_SERVICE_TOKEN=${GATEWAY_SERVICE_TOKEN}'
+    env_file:
+      - .env
+    mem_limit: 1200m
+    restart: always
+    networks:
+      - lobe-network
+
+  gateway:
+    image: ghcr.io/lobehub/lobehub-gateway:0.5.0
+    container_name: lobe-gateway
+    environment:
+      - 'SERVICE_TOKEN=${GATEWAY_SERVICE_TOKEN}'
+      - 'JWKS_PUBLIC_KEY=${JWKS_PUBLIC_KEY}'
+      - 'LOBE_API_BASE_URL=http://lobe:3210'
+    mem_limit: 128m
+    restart: always
+    networks:
+      - lobe-network
+
+  postgresql:
+    image: paradedb/paradedb:latest-pg17
+    container_name: lobe-postgres
+    volumes:
+      - './data:/var/lib/postgresql/data'
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_search,pg_cron,pg_stat_statements
+      - -c
+      - jit=off
+    environment:
+      - 'POSTGRES_DB=${LOBE_DB_NAME}'
+      - 'POSTGRES_PASSWORD=${POSTGRES_PASSWORD}'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -h 127.0.0.1']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    mem_limit: 512m
+    restart: always
+    networks:
+      - lobe-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: lobe-redis
+    command: redis-server --save 60 1000 --appendonly yes
+    volumes:
+      - 'redis_data:/data'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    mem_limit: 128m
+    restart: always
+    networks:
+      - lobe-network
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: lobe-rustfs
+    environment:
+      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY}
+      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY}
+    volumes:
+      - 'rustfs-data:/data'
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://localhost:9000/health >/dev/null 2>&1 || exit 1']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    command:
+      ['--access-key', '${RUSTFS_ACCESS_KEY}', '--secret-key', '${RUSTFS_SECRET_KEY}', '/data']
+    mem_limit: 256m
+    restart: always
+    networks:
+      - lobe-network
+
+  rustfs-init:
+    image: rustfs/rc:latest
+    container_name: lobe-rustfs-init
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    volumes:
+      - ./bucket.config.json:/bucket.config.json:ro
+    entrypoint: /bin/sh
+    # Браузер загружает файлы по presigned URL на s3.DOMAIN, поэтому бакету нужен CORS
+    command: -c ' set -eu; rc alias set rustfs "http://rustfs:9000" "${RUSTFS_ACCESS_KEY}" "${RUSTFS_SECRET_KEY}"; rc mb "rustfs/lobe" --ignore-existing; rc anonymous set-json "/bucket.config.json" "rustfs/lobe"; printf "%s" "<CORSConfiguration><CORSRule><AllowedOrigin>${PUBLIC_APP_URL}</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>" | rc bucket cors set "rustfs/lobe" -; '
+    restart: 'no'
+    networks:
+      - lobe-network
+
+  searxng:
+    image: searxng/searxng
+    container_name: lobe-searxng
+    volumes:
+      - './searxng-settings.yml:/etc/searxng/settings.yml'
+    environment:
+      - 'SEARXNG_SETTINGS_FILE=/etc/searxng/settings.yml'
+    mem_limit: 200m
+    restart: always
+    networks:
+      - lobe-network
+
+networks:
+  lobe-network:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
+  redis_data:
+  rustfs-data:
